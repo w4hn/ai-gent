@@ -1,10 +1,13 @@
 import os
 import argparse
-import json
+import sys
+
+from call_function import call_function, available_functions
+from config import MAX_ITERS
 from dotenv import load_dotenv
 from openai import OpenAI
+
 from prompts import system_prompt
-from call_function import call_function, available_functions
 
 
 def main():
@@ -35,11 +38,24 @@ def main():
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": args.user_prompt},
     ]
+    if args.verbose:
+        print(f"User prompt: {args.user_prompt}\n")
 
-    generate_content(client, messages, args.verbose)
+    for _ in range(MAX_ITERS):
+        try:
+            final_response = generate_content(client, messages, args.verbose)
+            if final_response:
+                print("Final response:")
+                print(final_response)
+                return
+        except Exception as e:
+            print(f"Error: generate_content has failed: {e}")
+
+    print(f"Maximum iterations ({MAX_ITERS}) reached")
+    sys.exit(1)
 
 
-def generate_content(client: OpenAI, messages: list, verbose: bool) -> None:
+def generate_content(client: OpenAI, messages: list, verbose: bool) -> str | None:
     response = client.chat.completions.create(
         model="openrouter/free",
         messages=messages,
@@ -52,26 +68,28 @@ def generate_content(client: OpenAI, messages: list, verbose: bool) -> None:
     prompt_tokens = response.usage.prompt_tokens
     completion_tokens = response.usage.completion_tokens
 
+    if verbose:
+        print(f"Prompt tokens: {prompt_tokens}")
+        print(f"Response tokens: {completion_tokens}")
+
     message = response.choices[0].message
+    messages.append(message)
 
     if not message.tool_calls:
-        print("Response:")
-        print(message.content)
-        return
+        return message.content
 
     for tool_call in message.tool_calls:
         if tool_call.type != "function":
             continue
         result_message = call_function(tool_call, verbose)
+        if not result_message.get("content"):
+            raise Exception(f"Error: Empty content returned for {tool_call.function.name}")
+        if verbose:
+            print(f"-> {result_message['content']}")
+        messages.append(result_message)
 
-    if not result_message["content"]:
-        raise Exception("Error: Empty content returned")
+    return None
 
-    if verbose:
-        print(f"User prompt: {messages[0]["content"]}")
-        print(f"Prompt tokens: {prompt_tokens}")
-        print(f"Response tokens: {completion_tokens}")
-    print(f"-> {result_message["content"]}")
 
 
 if __name__ == "__main__":
